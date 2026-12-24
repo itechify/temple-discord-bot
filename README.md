@@ -20,6 +20,7 @@ Simple Discord bot for a Sorcery TCG server that provides `/lfg` queueing by for
 - Best-effort DM notifications for matches and queue expiry
 - Public bot announcements are posted in `#lfg-sorcery` (configurable)
 - Optional one-time welcome DM for members who get a Patreon role (`PATREON_ROLE_ID`)
+- `/welcome preview` (only when `PATREON_ROLE_ID` is set; needs Manage Messages by default): DMs you the welcome as new patrons get it
 
 ## Tech Stack
 

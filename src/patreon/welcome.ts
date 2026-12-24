@@ -1,13 +1,17 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  type ChatInputCommandInteraction,
   type Client,
   Events,
   type Guild,
   type GuildMember,
+  InteractionContextType,
   type Message,
   type MessageCreateOptions,
   MessageFlags,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
 } from "discord.js";
 import type { Logger } from "../util/logger";
 
@@ -24,6 +28,18 @@ export interface PatreonWelcomeConfig {
   /** File that records who has already been welcomed, so nobody is welcomed twice. */
   storePath: string;
 }
+
+/** `/welcome preview`: moderators DM themselves the welcome. Registered only when enabled. */
+export const welcomeCommandData = new SlashCommandBuilder()
+  .setName("welcome")
+  .setDescription("Patreon welcome DM tools")
+  .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+  .setContexts(InteractionContextType.Guild)
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("preview")
+      .setDescription("DM yourself the Patreon welcome exactly as new patrons receive it"),
+  );
 
 /**
  * Sends a one-time welcome DM to each member who holds the Patreon role.
@@ -54,7 +70,7 @@ export function setupPatreonWelcome(
     store.add([member.id]);
 
     try {
-      for (const payload of await buildWelcome(member, config, logger)) {
+      for (const payload of (await buildWelcome(member, config, logger)).payloads) {
         await member.send(payload);
       }
       logger.info("Sent Patreon welcome DM.", { userId: member.id, guildId: member.guild.id });
@@ -77,6 +93,22 @@ export function setupPatreonWelcome(
     }
   });
   client.on(Events.GuildMemberAdd, handle);
+
+  client.on(Events.InteractionCreate, async (interaction) => {
+    if (!interaction.isChatInputCommand() || interaction.commandName !== "welcome") {
+      return;
+    }
+    try {
+      await handlePreview(interaction, config, logger);
+    } catch (error) {
+      logger.error("Error handling /welcome preview.", error);
+      const content = "Something went wrong while sending the preview.";
+      await (interaction.deferred || interaction.replied
+        ? interaction.editReply(content)
+        : interaction.reply({ content, flags: MessageFlags.Ephemeral })
+      ).catch(() => undefined);
+    }
+  });
 
   client.once(Events.ClientReady, async (readyClient) => {
     const guild = readyClient.guilds.cache.find((item) => item.roles.cache.has(config.roleId));
@@ -125,6 +157,47 @@ async function syncExistingMembers(
   );
 }
 
+async function handlePreview(
+  interaction: ChatInputCommandInteraction,
+  config: PatreonWelcomeConfig,
+  logger: Logger,
+): Promise<void> {
+  if (!interaction.inCachedGuild()) {
+    await interaction.reply({
+      content: "Run this command inside the server.",
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const { payloads, problem } = await buildWelcome(interaction.member, config, logger);
+
+  try {
+    for (const payload of payloads) {
+      await interaction.user.send(payload);
+    }
+  } catch {
+    await interaction.editReply(
+      "I couldn't DM you. Turn on Direct Messages for this server (click the server name, then " +
+        "Privacy Settings) and try again.",
+    );
+    return;
+  }
+
+  const lines = [`Sent the welcome to your DMs (${payloads.length} message(s)).`];
+  if (problem) {
+    lines.push(`⚠️ ${problem} New patrons would get the backup message shown in your DMs.`);
+  }
+  await interaction.editReply(lines.join("\n"));
+}
+
+interface Welcome {
+  payloads: MessageCreateOptions[];
+  /** Why the welcome channel wasn't used, when one is configured. */
+  problem?: string;
+}
+
 /** Most messages the welcome channel may hold; any older ones would be silently dropped. */
 const MAX_WELCOME_MESSAGES = 20;
 const DISCORD_MESSAGE_LIMIT = 2000;
@@ -133,15 +206,18 @@ async function buildWelcome(
   member: GuildMember,
   config: PatreonWelcomeConfig,
   logger: Logger,
-): Promise<MessageCreateOptions[]> {
+): Promise<Welcome> {
+  let problem: string | undefined;
   if (config.channelId) {
     try {
       const messages = await readWelcomeChannel(member.client, config.channelId, logger);
       if (messages.length > 0) {
-        return messages.flatMap((message) => toDmPayloads(message, member));
+        return { payloads: messages.flatMap((message) => toDmPayloads(message, member)) };
       }
+      problem = "The welcome channel has no messages.";
       logger.warn("Welcome channel has no messages; sending PATREON_WELCOME_MESSAGE instead.");
     } catch (error) {
+      problem = `The bot couldn't read the welcome channel <#${config.channelId}> (check it has View Channel and Read Message History there).`;
       logger.error(
         "Unable to read welcome channel; sending PATREON_WELCOME_MESSAGE instead.",
         error,
@@ -149,10 +225,11 @@ async function buildWelcome(
     }
   }
 
-  return splitContent(formatMessage(config.message, member)).map((content) => ({
+  const payloads = splitContent(formatMessage(config.message, member)).map((content) => ({
     content,
     allowedMentions: { parse: [] },
   }));
+  return { payloads, problem };
 }
 
 async function readWelcomeChannel(
