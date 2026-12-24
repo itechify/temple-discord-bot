@@ -17,7 +17,14 @@ export interface Env {
   EMOJI_EARTH: string;
   EMOJI_FIRE: string;
   EMOJI_WATER: string;
+  PATREON_ROLE_ID?: string;
+  PATREON_WELCOME_CHANNEL_ID?: string;
+  PATREON_WELCOME_MESSAGE: string;
+  PATREON_WELCOMED_PATH: string;
 }
+
+const DEFAULT_PATREON_WELCOME_MESSAGE =
+  "Welcome to {server}, {name}! Thank you for supporting us on Patreon. Your patron perks are now active.";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -57,5 +64,11 @@ export function loadEnv(): Env {
     EMOJI_EARTH: process.env.EMOJI_EARTH?.trim() || "🜃",
     EMOJI_FIRE: process.env.EMOJI_FIRE?.trim() || "🜂",
     EMOJI_WATER: process.env.EMOJI_WATER?.trim() || "🜄",
+    PATREON_ROLE_ID: process.env.PATREON_ROLE_ID?.trim() || undefined,
+    PATREON_WELCOME_CHANNEL_ID: process.env.PATREON_WELCOME_CHANNEL_ID?.trim() || undefined,
+    PATREON_WELCOME_MESSAGE:
+      process.env.PATREON_WELCOME_MESSAGE?.trim() || DEFAULT_PATREON_WELCOME_MESSAGE,
+    PATREON_WELCOMED_PATH:
+      process.env.PATREON_WELCOMED_PATH?.trim() || "./data/patreon-welcomed.json",
   };
 }

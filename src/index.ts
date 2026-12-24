@@ -5,6 +5,7 @@ import {
   GatewayIntentBits,
   MessageFlags,
   REST,
+  type RESTPostAPIChatInputApplicationCommandsJSONBody,
   Routes,
 } from "discord.js";
 import { buildFaqEmbeds, extractFaqQueries, loadCardFaqLookup } from "./cards/faq";
@@ -18,6 +19,7 @@ import {
 } from "./commands/lfg";
 import { LfgLeaderboardStore } from "./lfg/leaderboard";
 import { LfgQueue } from "./lfg/queue";
+import { setupPatreonWelcome, welcomeCommandData } from "./patreon/welcome";
 import { loadEnv } from "./util/env";
 import { logger } from "./util/logger";
 
@@ -40,19 +42,41 @@ async function main(): Promise<void> {
     water: env.EMOJI_WATER,
   };
 
-  const client = new Client({
-    intents: [
-      GatewayIntentBits.Guilds,
-      GatewayIntentBits.GuildMessages,
-      GatewayIntentBits.MessageContent,
-    ],
-  });
+  const intents = [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+  ];
+  // Server Members is a privileged intent. Request it only when Patreon welcomes are configured,
+  // so a bot without it enabled in the Developer Portal can still log in.
+  if (env.PATREON_ROLE_ID) {
+    intents.push(GatewayIntentBits.GuildMembers);
+  }
+
+  const client = new Client({ intents });
+
+  if (env.PATREON_ROLE_ID) {
+    setupPatreonWelcome(
+      client,
+      {
+        roleId: env.PATREON_ROLE_ID,
+        channelId: env.PATREON_WELCOME_CHANNEL_ID,
+        message: env.PATREON_WELCOME_MESSAGE,
+        storePath: env.PATREON_WELCOMED_PATH,
+      },
+      logger,
+    );
+  }
 
   client.once(Events.ClientReady, async (readyClient) => {
     logger.info(`Logged in as ${readyClient.user.tag}`);
 
     try {
-      await registerCommands(env.DISCORD_TOKEN, env.CLIENT_ID, env.GUILD_ID);
+      const commands = [lfgCommandData.toJSON()];
+      if (env.PATREON_ROLE_ID) {
+        commands.push(welcomeCommandData.toJSON());
+      }
+      await registerCommands(env.DISCORD_TOKEN, env.CLIENT_ID, env.GUILD_ID, commands);
     } catch (error) {
       logger.error("Failed to register slash commands.", error);
     }
@@ -229,9 +253,13 @@ async function main(): Promise<void> {
   await client.login(env.DISCORD_TOKEN);
 }
 
-async function registerCommands(token: string, clientId: string, guildId?: string): Promise<void> {
+async function registerCommands(
+  token: string,
+  clientId: string,
+  guildId: string | undefined,
+  payload: RESTPostAPIChatInputApplicationCommandsJSONBody[],
+): Promise<void> {
   const rest = new REST({ version: "10" }).setToken(token);
-  const payload = [lfgCommandData.toJSON()];
 
   if (guildId) {
     await rest.put(Routes.applicationGuildCommands(clientId, guildId), { body: payload });

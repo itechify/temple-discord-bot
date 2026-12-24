@@ -19,6 +19,8 @@ Simple Discord bot for a Sorcery TCG server that provides `/lfg` queueing by for
 - Persistent local leaderboard count of matches found per player
 - Best-effort DM notifications for matches and queue expiry
 - Public bot announcements are posted in `#lfg-sorcery` (configurable)
+- Optional one-time welcome DM for members who get a Patreon role (`PATREON_ROLE_ID`)
+- `/welcome preview` (only when `PATREON_ROLE_ID` is set; needs Manage Messages by default): DMs you the welcome as new patrons get it
 
 ## Tech Stack
 
@@ -57,6 +59,10 @@ cp .env.example .env
 - `EMOJI_EARTH`: Card threshold emoji for earth (default `🜃`)
 - `EMOJI_FIRE`: Card threshold emoji for fire (default `🜂`)
 - `EMOJI_WATER`: Card threshold emoji for water (default `🜄`)
+- `PATREON_ROLE_ID`: Optional. Members who get this role receive a one-time welcome DM. Requires **Server Members Intent** to be enabled for the app in the Developer Portal (Bot tab); leave unset to keep the feature and the intent off.
+- `PATREON_WELCOME_CHANNEL_ID`: Optional. ID of a private channel that holds the welcome. Every message in it (oldest first, up to 20) is sent as its own DM, with attachments and suppressed link previews kept, so moderators change the welcome by editing those messages. The placeholders below work there too. The bot needs View Channel and Read Message History in it. Keep anything else out of this channel.
+- `PATREON_WELCOME_MESSAGE`: Welcome DM text, used when no welcome channel is set or it can't be read. Placeholders: `{user}` (mention), `{name}` (display name), `{server}`. Use `\n` for line breaks.
+- `PATREON_WELCOMED_PATH`: File that records who has been welcomed (default `./data/patreon-welcomed.json`). On the first run, everyone who already has the role is recorded without a DM. Give each bot its own path.
 
 ## Run
 
