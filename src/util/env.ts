@@ -18,6 +18,7 @@ export interface Env {
   EMOJI_FIRE: string;
   EMOJI_WATER: string;
   PATREON_ROLE_ID?: string;
+  PATREON_WELCOME_CHANNEL_ID?: string;
   PATREON_WELCOME_MESSAGE: string;
   PATREON_WELCOMED_PATH: string;
 }
@@ -64,6 +65,7 @@ export function loadEnv(): Env {
     EMOJI_FIRE: process.env.EMOJI_FIRE?.trim() || "🜂",
     EMOJI_WATER: process.env.EMOJI_WATER?.trim() || "🜄",
     PATREON_ROLE_ID: process.env.PATREON_ROLE_ID?.trim() || undefined,
+    PATREON_WELCOME_CHANNEL_ID: process.env.PATREON_WELCOME_CHANNEL_ID?.trim() || undefined,
     PATREON_WELCOME_MESSAGE:
       process.env.PATREON_WELCOME_MESSAGE?.trim() || DEFAULT_PATREON_WELCOME_MESSAGE,
     PATREON_WELCOMED_PATH:

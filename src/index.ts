@@ -59,6 +59,7 @@ async function main(): Promise<void> {
       client,
       {
         roleId: env.PATREON_ROLE_ID,
+        channelId: env.PATREON_WELCOME_CHANNEL_ID,
         message: env.PATREON_WELCOME_MESSAGE,
         storePath: env.PATREON_WELCOMED_PATH,
       },

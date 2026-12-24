@@ -1,11 +1,24 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type Client, Events, type Guild, type GuildMember } from "discord.js";
+import {
+  type Client,
+  Events,
+  type Guild,
+  type GuildMember,
+  type Message,
+  type MessageCreateOptions,
+  MessageFlags,
+} from "discord.js";
 import type { Logger } from "../util/logger";
 
 export interface PatreonWelcomeConfig {
   /** Members who gain this role get a one-time welcome DM. */
   roleId: string;
+  /**
+   * Channel whose messages are the welcome, sent oldest first as separate DMs, so moderators
+   * can change it by editing messages in Discord. Falls back to `message` if unset or unreadable.
+   */
+  channelId?: string;
   /** Message template. Supports {user} (mention), {name} (display name) and {server}. */
   message: string;
   /** File that records who has already been welcomed, so nobody is welcomed twice. */
@@ -41,10 +54,9 @@ export function setupPatreonWelcome(
     store.add([member.id]);
 
     try {
-      await member.send({
-        content: formatMessage(config.message, member),
-        allowedMentions: { parse: [] },
-      });
+      for (const payload of await buildWelcome(member, config, logger)) {
+        await member.send(payload);
+      }
       logger.info("Sent Patreon welcome DM.", { userId: member.id, guildId: member.guild.id });
     } catch (error) {
       logger.warn("Unable to send Patreon welcome DM (DMs likely closed).", {
@@ -111,6 +123,107 @@ async function syncExistingMembers(
   logger.info(
     `First run: recorded ${patronIds.length} existing patron(s) as already welcomed (no DMs sent).`,
   );
+}
+
+/** Most messages the welcome channel may hold; any older ones would be silently dropped. */
+const MAX_WELCOME_MESSAGES = 20;
+const DISCORD_MESSAGE_LIMIT = 2000;
+
+async function buildWelcome(
+  member: GuildMember,
+  config: PatreonWelcomeConfig,
+  logger: Logger,
+): Promise<MessageCreateOptions[]> {
+  if (config.channelId) {
+    try {
+      const messages = await readWelcomeChannel(member.client, config.channelId, logger);
+      if (messages.length > 0) {
+        return messages.flatMap((message) => toDmPayloads(message, member));
+      }
+      logger.warn("Welcome channel has no messages; sending PATREON_WELCOME_MESSAGE instead.");
+    } catch (error) {
+      logger.error(
+        "Unable to read welcome channel; sending PATREON_WELCOME_MESSAGE instead.",
+        error,
+      );
+    }
+  }
+
+  return splitContent(formatMessage(config.message, member)).map((content) => ({
+    content,
+    allowedMentions: { parse: [] },
+  }));
+}
+
+async function readWelcomeChannel(
+  client: Client,
+  channelId: string,
+  logger: Logger,
+): Promise<Message[]> {
+  const channel = await client.channels.fetch(channelId);
+  if (!channel?.isTextBased()) {
+    throw new Error(`Welcome channel ${channelId} is not a text channel the bot can see.`);
+  }
+
+  const fetched = await channel.messages.fetch({ limit: MAX_WELCOME_MESSAGES + 1 });
+  if (fetched.size > MAX_WELCOME_MESSAGES) {
+    logger.warn(
+      `Welcome channel has more than ${MAX_WELCOME_MESSAGES} messages; older ones are skipped.`,
+    );
+  }
+
+  return [...fetched.values()]
+    .filter((message) => !message.system)
+    .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
+    .slice(-MAX_WELCOME_MESSAGES);
+}
+
+/** Copies one channel message into DM payloads, keeping attachments and suppressed link previews. */
+function toDmPayloads(message: Message, member: GuildMember): MessageCreateOptions[] {
+  const chunks = message.content ? splitContent(formatMessage(message.content, member)) : [];
+  const files = message.attachments.map((attachment) => attachment.url);
+  const flags = message.flags.has(MessageFlags.SuppressEmbeds)
+    ? MessageFlags.SuppressEmbeds
+    : undefined;
+
+  if (chunks.length === 0) {
+    return files.length > 0 ? [{ files }] : [];
+  }
+
+  return chunks.map((content, index) => ({
+    content,
+    flags,
+    allowedMentions: { parse: [] },
+    ...(index === chunks.length - 1 && files.length > 0 ? { files } : {}),
+  }));
+}
+
+/** Splits text into Discord-sized messages, breaking at line ends where possible. */
+function splitContent(text: string): string[] {
+  const chunks: string[] = [];
+  let current = "";
+
+  for (const line of text.split("\n")) {
+    const candidate = current ? `${current}\n${line}` : line;
+    if (candidate.length <= DISCORD_MESSAGE_LIMIT) {
+      current = candidate;
+      continue;
+    }
+
+    if (current) {
+      chunks.push(current);
+    }
+    current = line;
+    while (current.length > DISCORD_MESSAGE_LIMIT) {
+      chunks.push(current.slice(0, DISCORD_MESSAGE_LIMIT));
+      current = current.slice(DISCORD_MESSAGE_LIMIT);
+    }
+  }
+
+  if (current.trim()) {
+    chunks.push(current);
+  }
+  return chunks;
 }
 
 function formatMessage(template: string, member: GuildMember): string {
